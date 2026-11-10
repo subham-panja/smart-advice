@@ -56,13 +56,64 @@ DEFAULT_LIQUID_SYMBOLS = [
     "ADANIENT",
     "BEL",
     "RECLTD",
-    "ANGELONE",
-    "MAZDOCK",
     "KPITTECH",
     "ICICIBANK",
-    "INFY",
+    "POLYCAB",
+    "MARUTI",
     "TITAN",
+    "ULTRACEMCO",
 ]
+
+
+def _to_native(obj):
+    """Recursively convert NumPy/Pandas objects to native Python JSON-serializable types."""
+    if hasattr(obj, "item"):
+        return obj.item()
+    if isinstance(obj, np.ndarray):
+        return [_to_native(x) for x in obj.tolist()]
+    if isinstance(obj, (np.bool_, bool)):
+        return bool(obj)
+    if isinstance(obj, (np.integer, int)):
+        return int(obj)
+    if isinstance(obj, (np.floating, float)):
+        return float(obj)
+    if isinstance(obj, dict):
+        return {str(k): _to_native(v) for k, v in obj.items() if k != "portfolio"}
+    if isinstance(obj, (list, tuple)):
+        return [_to_native(v) for v in obj]
+    return obj
+
+
+def parse_period_to_days(period: str) -> int:
+    """Parse period string (e.g. 30d, 60d, 90d, 180d, 365d, 730d, 1mo, 2y) into days."""
+    if not period:
+        return 730
+    p = str(period).strip().lower()
+    if p.endswith("d"):
+        try:
+            return max(int(p[:-1]), 1)
+        except ValueError:
+            pass
+    elif p.endswith("mo"):
+        try:
+            return max(int(p[:-2]) * 30, 1)
+        except ValueError:
+            pass
+    elif p.endswith("m"):
+        try:
+            return max(int(p[:-1]) * 30, 1)
+        except ValueError:
+            pass
+    elif p.endswith("y"):
+        try:
+            return max(int(p[:-1]) * 365, 1)
+        except ValueError:
+            pass
+    elif p == "max":
+        return 730
+    elif p.isdigit():
+        return max(int(p), 1)
+    return 730
 
 
 def fetch_intraday_1h_data(
@@ -227,11 +278,12 @@ def compute_intraday_indicators_vbt(
     orb_low_2d = orb_low_2d.ffill().bfill()
     orb_low_2d.columns = close.columns
 
-    # 4. 1h ATR (14), Volume SMA (20), 1h RSI (14), and 1h EMA (20)
+    # 4. 1h ATR (14), Volume SMA (20), 1h RSI (14), 1h EMA (20), and 1h EMA (50)
     atr = vbt.ATR.run(high, low, close, window=14).atr
     vol_sma = vbt.MA.run(volume, window=20).ma
     rsi = vbt.RSI.run(close, window=14).rsi
     ema20 = vbt.MA.run(close, window=20, ewm=True).ma
+    ema50 = vbt.MA.run(close, window=50, ewm=True).ma
 
     if isinstance(atr.columns, pd.MultiIndex):
         atr.columns = close.columns
@@ -241,6 +293,8 @@ def compute_intraday_indicators_vbt(
         rsi.columns = close.columns
     if isinstance(ema20.columns, pd.MultiIndex):
         ema20.columns = close.columns
+    if isinstance(ema50.columns, pd.MultiIndex):
+        ema50.columns = close.columns
 
     return {
         "close": close,
@@ -258,6 +312,7 @@ def compute_intraday_indicators_vbt(
         "vol_sma": vol_sma,
         "rsi": rsi,
         "ema20": ema20,
+        "ema50": ema50,
         "bar_num_in_day": bar_num_in_day,
         "dates_series": dates_series,
     }
@@ -281,6 +336,7 @@ def generate_intraday_signals_vbt(
     orb_low = indicators["orb_low"]
     vol_sma = indicators["vol_sma"]
     ema20 = indicators.get("ema20")
+    ema50 = indicators.get("ema50")
     rsi = indicators.get("rsi")
     bar_num = indicators["bar_num_in_day"]
     dates_series = indicators["dates_series"]
@@ -302,20 +358,24 @@ def generate_intraday_signals_vbt(
     bull_market = (pct_above_vwap > 0.55).values[:, None]
     bear_market = (pct_above_vwap < 0.45).values[:, None]
 
-    # Trading window: Bar 1 to 3 (approx 10:15 to 13:15 IST), zero new entries near close
+    # Trading window: Bar 1 to 4 (approx 10:15 to 14:15 IST), zero new entries after 14:15
     is_day_end = dates_series != dates_series.shift(-1)
     is_day_end.iloc[-1] = True
-    is_entry_window = (bar_num >= 1) & (bar_num <= 3) & (~is_day_end)
+    is_entry_window = (bar_num >= 1) & (bar_num <= 4) & (~is_day_end)
     entry_window_2d = is_entry_window.values[:, None]
 
     # Long Confluence:
     # 1. Fresh breakout crossing above 1h ORB High
     # 2. Bullish market breadth (> 55% of stocks above VWAP)
-    # 3. Stock above VWAP and above 1h EMA 20
+    # 3. Stock above VWAP and above 1h EMA 20 & EMA 50 (dual trend confirmation)
     # 4. Narrow CPR trending day
     # 5. Volume surge (> 1.4x SMA) and RSI momentum (54 - 75)
     fresh_orb_long = (close > orb_high) & (close.shift(1) <= orb_high)
-    gate_ema_long = (close > ema20) if ema20 is not None else True
+    gate_ema_long = (
+        (close > ema20) & (close > ema50)
+        if (ema20 is not None and ema50 is not None)
+        else (close > ema20 if ema20 is not None else True)
+    )
     gate_rsi_long = (rsi > 54) & (rsi < 75) if rsi is not None else True
 
     long_sig = (
@@ -332,11 +392,15 @@ def generate_intraday_signals_vbt(
     # Short Confluence (Intraday MIS short selling):
     # 1. Fresh breakdown crossing below 1h ORB Low
     # 2. Bearish market breadth (< 45% of stocks above VWAP)
-    # 3. Stock below VWAP and below 1h EMA 20
+    # 3. Stock below VWAP and below 1h EMA 20 & EMA 50 (dual trend confirmation)
     # 4. Narrow CPR trending day
     # 5. Volume surge (> 1.4x SMA) and RSI weakness (25 - 46)
     fresh_orb_short = (close < orb_low) & (close.shift(1) >= orb_low)
-    gate_ema_short = (close < ema20) if ema20 is not None else True
+    gate_ema_short = (
+        (close < ema20) & (close < ema50)
+        if (ema20 is not None and ema50 is not None)
+        else (close < ema20 if ema20 is not None else True)
+    )
     gate_rsi_short = (rsi < 46) & (rsi > 25) if rsi is not None else True
 
     short_sig = (
@@ -356,6 +420,10 @@ def generate_intraday_signals_vbt(
 
     short_df = pd.DataFrame(short_sig, index=close.index, columns=close.columns)
     short_clean = (short_df & (short_df.groupby(dates_series).cumsum() == 1)).fillna(False)
+
+    # Mutual exclusivity: Disallow short on same symbol if long signal triggered on the same day
+    has_long_today = long_clean.groupby(dates_series).transform("any")
+    short_clean = short_clean & (~has_long_today)
 
     # Exits: Mandatory EOD square-off on every day's last candle
     is_day_end_2d = pd.DataFrame(
@@ -388,30 +456,36 @@ def run_intraday_simulation(
     max_pos = vbt_cfg.get("max_positions", 3)
 
     exit_rules = config_dict.get("exit_rules", {})
-    sl_stop = exit_rules.get("max_stop_loss_pct", 0.7) / 100.0
-    tp_stop = exit_rules.get("target_1_multiplier", 2.5) / 100.0
+    sl_stop = exit_rules.get("max_stop_loss_pct", 1.0) / 100.0
+    tp_stop = exit_rules.get("target_1_multiplier", 3.0) / 100.0
+    sl_trail_pct = exit_rules.get("sl_trail_pct")
+    sl_trail = (float(sl_trail_pct) / 100.0) if (sl_trail_pct is not None and float(sl_trail_pct) > 0) else None
 
     # Size per trade: allocate 1/max_pos scaled by margin leverage
     trade_size = (1.0 / max_pos) * leverage
 
-    pf = vbt.Portfolio.from_signals(
-        close=close,
-        entries=entries,
-        exits=exits,
-        short_entries=short_entries,
-        short_exits=short_exits,
-        size=trade_size,
-        size_type="percent",
-        sl_stop=sl_stop,
-        tp_stop=tp_stop,
-        init_cash=capital,
-        fees=fees,
-        slippage=slippage,
-        freq="1h",
-        group_by=True,
-        cash_sharing=True,
-        accumulate=False,
-    )
+    pf_kwargs = {
+        "close": close,
+        "entries": entries,
+        "exits": exits,
+        "short_entries": short_entries,
+        "short_exits": short_exits,
+        "size": trade_size,
+        "size_type": "percent",
+        "sl_stop": sl_stop,
+        "tp_stop": tp_stop,
+        "init_cash": capital,
+        "fees": fees,
+        "slippage": slippage,
+        "freq": "1h",
+        "group_by": True,
+        "cash_sharing": True,
+        "accumulate": False,
+    }
+    if sl_trail is not None:
+        pf_kwargs["sl_trail"] = sl_trail
+
+    pf = vbt.Portfolio.from_signals(**pf_kwargs)
 
     total_return_pct = float(pf.total_return() * 100)
     sharpe = float(pf.sharpe_ratio()) if not math.isnan(pf.sharpe_ratio()) else 0.0
@@ -489,17 +563,51 @@ def run_intraday_ultimate_backtest(
 
     target_symbols = symbols or DEFAULT_LIQUID_SYMBOLS
     print(f"[*] [Phase 1/6] Loading 1h historical data for {len(target_symbols)} liquid symbols...")
-    symbols_data = fetch_intraday_1h_data(target_symbols, period=period)
+    # Always load full 1h data (730d) for indicator warmup (CPR, VWAP, ATR, ORB, EMA need prior history)
+    symbols_data = fetch_intraday_1h_data(target_symbols, period="730d")
     print(f"  → Successfully loaded: {len(symbols_data)} symbols")
 
-    print("[*] [Phase 1/6] Pre-computing vectorized VWAP, CPR, ORB, and ATR with vectorbt...")
+    print("[*] [Phase 1/6] Pre-computing vectorized VWAP, CPR, ORB, ATR, and Dual EMA with vectorbt...")
     aligned = align_intraday_2d(symbols_data)
     indicators = compute_intraday_indicators_vbt(aligned, strat_cfg)
     long_entries, exits, short_entries, short_exits = generate_intraday_signals_vbt(indicators, strat_cfg)
 
-    print("[*] [Phase 1/6] Running vectorbt portfolio simulation (15:15 IST EOD Square-Off)...")
+    # ── Period Slicing for Backtest Simulation ──────────────────────────────
+    days = parse_period_to_days(period)
+    max_timestamp = aligned["Close"].index.max()
+    min_timestamp = aligned["Close"].index.min()
+    dataset_span_days = (max_timestamp - min_timestamp).days
+
+    if days < min(dataset_span_days, 730):
+        cutoff = (max_timestamp - pd.Timedelta(days=days)).floor("D")
+        sub_close = aligned["Close"].loc[cutoff:]
+        if len(sub_close) > 5:
+            sim_aligned = {k: v.loc[cutoff:] for k, v in aligned.items()}
+            sim_long_entries = long_entries.loc[cutoff:]
+            sim_exits = exits.loc[cutoff:]
+            sim_short_entries = short_entries.loc[cutoff:]
+            sim_short_exits = short_exits.loc[cutoff:]
+        else:
+            sim_aligned = aligned
+            sim_long_entries = long_entries
+            sim_exits = exits
+            sim_short_entries = short_entries
+            sim_short_exits = short_exits
+    else:
+        sim_aligned = aligned
+        sim_long_entries = long_entries
+        sim_exits = exits
+        sim_short_entries = short_entries
+        sim_short_exits = short_exits
+
+    print(f"[*] [Phase 1/6] Running vectorbt portfolio simulation (15:15 IST EOD Square-Off, period: {period})...")
     base_results = run_intraday_simulation(
-        aligned, long_entries, exits, strat_cfg, short_entries=short_entries, short_exits=short_exits
+        sim_aligned,
+        sim_long_entries,
+        sim_exits,
+        strat_cfg,
+        short_entries=sim_short_entries,
+        short_exits=sim_short_exits,
     )
 
     print(
@@ -509,8 +617,8 @@ def run_intraday_ultimate_backtest(
 
     # ── Phase 2: Walk-Forward Monte Carlo ───────────────────────────────────
     print("\n[*] [Phase 2/6] Running Walk-Forward Out-of-Sample Analysis...")
-    n_bars = len(aligned["Close"])
-    n_splits = 4
+    n_bars = len(sim_aligned["Close"])
+    n_splits = 4 if n_bars >= 40 else 2
     split_size = n_bars // n_splits
     wf_windows = []
 
@@ -518,11 +626,11 @@ def run_intraday_ultimate_backtest(
         start_i = w_i * split_size
         end_i = (w_i + 1) * split_size if w_i < n_splits - 1 else n_bars
 
-        sub_aligned = {k: v.iloc[start_i:end_i] for k, v in aligned.items()}
-        sub_entries = long_entries.iloc[start_i:end_i]
-        sub_exits = exits.iloc[start_i:end_i]
-        sub_short_entries = short_entries.iloc[start_i:end_i]
-        sub_short_exits = short_exits.iloc[start_i:end_i]
+        sub_aligned = {k: v.iloc[start_i:end_i] for k, v in sim_aligned.items()}
+        sub_entries = sim_long_entries.iloc[start_i:end_i]
+        sub_exits = sim_exits.iloc[start_i:end_i]
+        sub_short_entries = sim_short_entries.iloc[start_i:end_i]
+        sub_short_exits = sim_short_exits.iloc[start_i:end_i]
 
         sub_res = run_intraday_simulation(
             sub_aligned,
@@ -568,7 +676,12 @@ def run_intraday_ultimate_backtest(
         temp_cfg["vectorbt_backtest"] = dict(strat_cfg.get("vectorbt_backtest", {}))
         temp_cfg["vectorbt_backtest"]["slippage_pct"] = base_slip * slip_mult
         stress_res = run_intraday_simulation(
-            aligned, long_entries, exits, temp_cfg, short_entries=short_entries, short_exits=short_exits
+            sim_aligned,
+            sim_long_entries,
+            sim_exits,
+            temp_cfg,
+            short_entries=sim_short_entries,
+            short_exits=sim_short_exits,
         )
         stress_tests.append(
             {
@@ -633,15 +746,6 @@ def run_intraday_ultimate_backtest(
         try:
             from database import get_mongodb
 
-            def _to_native_mongo(obj):
-                if hasattr(obj, "item"):
-                    return obj.item()
-                if isinstance(obj, dict):
-                    return {k: _to_native_mongo(v) for k, v in obj.items()}
-                if isinstance(obj, (list, tuple)):
-                    return [_to_native_mongo(v) for v in obj]
-                return obj
-
             db = get_mongodb()
             session_data = {
                 "session_type": "INTRADAY_ULTIMATE",
@@ -668,6 +772,9 @@ def run_intraday_ultimate_backtest(
                     "end_date": base_results["end_date"],
                 },
                 "summary_metrics": {
+                    "start_date": base_results["start_date"],
+                    "end_date": base_results["end_date"],
+                    "period": period,
                     "initial_capital": base_results["initial_capital"],
                     "final_portfolio_value": base_results["final_value"],
                     "final_value": base_results["final_value"],
@@ -689,7 +796,7 @@ def run_intraday_ultimate_backtest(
                     "confidence_score": confidence,
                 },
             }
-            ins_res = db.backtest_sessions.insert_one(_to_native_mongo(session_data))
+            ins_res = db.backtest_sessions.insert_one(_to_native(session_data))
             session_id = str(ins_res.inserted_id)
             session_oid = ins_res.inserted_id
             print(f"  → Backtest session saved to MongoDB: {session_id}")
@@ -764,99 +871,7 @@ def run_intraday_ultimate_backtest(
                 print(f"  → Saved {len(trade_docs)} trade journal entries ({len(trades_records)} round-trip trades)")
 
             # ── Persist Daily Equity Snapshots for YoY & Equity Curve ───────
-            close_mat = aligned["Close"]
-            daily_pv_s = pf.value().groupby(pd.Series(close_mat.index.date, index=close_mat.index)).last()
-            peak_s = daily_pv_s.cummax()
-            dd_s = (daily_pv_s - peak_s) / peak_s.replace(0, 1.0) * 100.0
-
-            snap_docs = []
-            for d_val, pv_val in daily_pv_s.items():
-                snap_docs.append(
-                    {
-                        "session_id": session_oid,
-                        "date": str(d_val),
-                        "portfolio_value": round(float(pv_val), 2),
-                        "cash": round(float(pv_val), 2),
-                        "drawdown_from_peak_pct": round(float(dd_s[d_val]), 2),
-                        "created_at": now_dt,
-                    }
-                )
-
-            if snap_docs:
-                db.portfolio_backtest_daily_snapshots.insert_many(snap_docs)
-                print(f"  → Saved {len(snap_docs)} daily equity snapshots")
-
-            # ── Persist Full Trade Execution Journal (Entry & Exit events) ───
-            trades_records = pf.trades.records_readable
-            now_dt = datetime.now(timezone.utc)
-            trade_docs = []
-            for _, r in trades_records.iterrows():
-                is_long = str(r["Direction"]).lower() == "long"
-                entry_dt_str = r["Entry Timestamp"].strftime("%Y-%m-%d %H:%M:%S")
-                exit_dt_str = r["Exit Timestamp"].strftime("%Y-%m-%d %H:%M:%S")
-                exit_rsn = (
-                    "15:15 EOD Mandatory Square-Off"
-                    if "15:15" in exit_dt_str
-                    else ("Take Profit Hit" if float(r["PnL"]) > 0 else "Stop Loss Hit")
-                )
-                pat_name = "1h ORB Breakout + VWAP" if is_long else "1h ORB Breakdown + VWAP"
-                entry_px = round(float(r["Avg Entry Price"]), 2)
-                exit_px = round(float(r["Avg Exit Price"]), 2)
-                qty = round(float(r["Size"]), 2)
-                pos_val = round(float(r["Size"] * r["Avg Entry Price"]), 2)
-
-                # Entry event (BUY)
-                trade_docs.append(
-                    {
-                        "session_id": session_oid,
-                        "symbol": str(r["Column"]),
-                        "trade_type": "BUY",
-                        "action": "BUY",
-                        "entry_date": entry_dt_str,
-                        "date": entry_dt_str,
-                        "entry_price": entry_px,
-                        "price": entry_px,
-                        "quantity": qty,
-                        "position_value": pos_val,
-                        "stop_loss": round(entry_px * (0.99 if is_long else 1.01), 2),
-                        "target": round(entry_px * (1.03 if is_long else 0.97), 2),
-                        "entry_pattern": pat_name,
-                        "pattern": pat_name,
-                        "created_at": now_dt,
-                    }
-                )
-
-                # Exit event (SELL)
-                trade_docs.append(
-                    {
-                        "session_id": session_oid,
-                        "symbol": str(r["Column"]),
-                        "trade_type": "SELL",
-                        "action": "SELL",
-                        "entry_date": entry_dt_str,
-                        "exit_date": exit_dt_str,
-                        "date": exit_dt_str,
-                        "entry_price": entry_px,
-                        "exit_price": exit_px,
-                        "price": exit_px,
-                        "quantity": qty,
-                        "position_value": round(float(r["Size"] * r["Avg Exit Price"]), 2),
-                        "pnl": round(float(r["PnL"]), 2),
-                        "pnl_pct": round(float(r["Return"] * 100), 2),
-                        "exit_reason": exit_rsn,
-                        "reason": exit_rsn,
-                        "entry_pattern": pat_name,
-                        "pattern": pat_name,
-                        "created_at": now_dt,
-                    }
-                )
-
-            if trade_docs:
-                db.portfolio_backtest_trades.insert_many(trade_docs)
-                print(f"  → Saved {len(trade_docs)} trade journal entries ({len(trades_records)} round-trip trades)")
-
-            # ── Persist Daily Equity Snapshots for YoY & Equity Curve ───────
-            close_mat = aligned["Close"]
+            close_mat = sim_aligned["Close"]
             daily_pv_s = pf.value().groupby(pd.Series(close_mat.index.date, index=close_mat.index)).last()
             peak_s = daily_pv_s.cummax()
             dd_s = (daily_pv_s - peak_s) / peak_s.replace(0, 1.0) * 100.0
@@ -885,9 +900,10 @@ def run_intraday_ultimate_backtest(
     print(f"🏁 INTRADAY ULTIMATE BACKTEST COMPLETE in {elapsed}s | Session ID: {session_id}")
     print(f"{'='*75}\n")
 
-    return {
+    clean_base_results = {k: v for k, v in base_results.items() if k != "portfolio"}
+    output = {
         "session_id": session_id,
-        "base_results": base_results,
+        "base_results": clean_base_results,
         "walk_forward": wf_results,
         "stress_tests": stress_tests,
         "diagnostics": diagnostics,
@@ -895,6 +911,7 @@ def run_intraday_ultimate_backtest(
         "confidence_score": confidence,
         "elapsed_seconds": elapsed,
     }
+    return _to_native(output)
 
 
 if __name__ == "__main__":
