@@ -68,7 +68,10 @@ DEFAULT_LIQUID_SYMBOLS = [
 def _to_native(obj):
     """Recursively convert NumPy/Pandas objects to native Python JSON-serializable types."""
     if hasattr(obj, "item"):
-        return obj.item()
+        val = obj.item()
+        if isinstance(val, float) and (math.isnan(val) or math.isinf(val)):
+            return 0.0
+        return val
     if isinstance(obj, np.ndarray):
         return [_to_native(x) for x in obj.tolist()]
     if isinstance(obj, (np.bool_, bool)):
@@ -76,7 +79,13 @@ def _to_native(obj):
     if isinstance(obj, (np.integer, int)):
         return int(obj)
     if isinstance(obj, (np.floating, float)):
+        if math.isnan(obj) or math.isinf(obj):
+            return 0.0
         return float(obj)
+    if isinstance(obj, float):
+        if math.isnan(obj) or math.isinf(obj):
+            return 0.0
+        return obj
     if isinstance(obj, dict):
         return {str(k): _to_native(v) for k, v in obj.items() if k != "portfolio"}
     if isinstance(obj, (list, tuple)):
@@ -488,8 +497,10 @@ def run_intraday_simulation(
     pf = vbt.Portfolio.from_signals(**pf_kwargs)
 
     total_return_pct = float(pf.total_return() * 100)
-    sharpe = float(pf.sharpe_ratio()) if not math.isnan(pf.sharpe_ratio()) else 0.0
-    sortino = float(pf.sortino_ratio()) if not math.isnan(pf.sortino_ratio()) else 0.0
+    raw_sharpe = pf.sharpe_ratio()
+    sharpe = float(raw_sharpe) if not math.isnan(raw_sharpe) and not math.isinf(raw_sharpe) else 0.0
+    raw_sortino = pf.sortino_ratio()
+    sortino = float(raw_sortino) if not math.isnan(raw_sortino) and not math.isinf(raw_sortino) else 0.0
     max_dd_pct = float(pf.max_drawdown() * 100)
     final_val = float(pf.final_value())
 

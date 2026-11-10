@@ -7,6 +7,7 @@ and their comprehensive trade execution journals.
 """
 
 import logging
+import math
 from typing import Any, Dict, List, Optional
 
 from bson import ObjectId
@@ -16,26 +17,25 @@ from database import get_mongodb
 logger = logging.getLogger(__name__)
 
 
+def _clean_val(v: Any) -> Any:
+    if isinstance(v, ObjectId):
+        return str(v)
+    if hasattr(v, "isoformat"):
+        return v.isoformat()
+    if isinstance(v, float) and (math.isnan(v) or math.isinf(v)):
+        return 0.0
+    if isinstance(v, dict):
+        return _serialize_doc(v)
+    if isinstance(v, (list, tuple)):
+        return [_clean_val(item) for item in v]
+    return v
+
+
 def _serialize_doc(doc: Dict[str, Any]) -> Dict[str, Any]:
-    """Convert ObjectId and datetime fields for JSON serialization."""
-    if not doc:
+    """Convert ObjectId, datetime, inf, and nan fields for valid RFC 8259 JSON serialization."""
+    if not doc or not isinstance(doc, dict):
         return doc
-    res = {}
-    for k, v in doc.items():
-        if isinstance(v, ObjectId):
-            res[k] = str(v)
-        elif hasattr(v, "isoformat"):
-            res[k] = v.isoformat()
-        elif isinstance(v, dict):
-            res[k] = _serialize_doc(v)
-        elif isinstance(v, list):
-            res[k] = [
-                _serialize_doc(item) if isinstance(item, dict) else (str(item) if isinstance(item, ObjectId) else item)
-                for item in v
-            ]
-        else:
-            res[k] = v
-    return res
+    return {k: _clean_val(v) for k, v in doc.items()}
 
 
 def list_backtest_sessions() -> List[Dict[str, Any]]:
