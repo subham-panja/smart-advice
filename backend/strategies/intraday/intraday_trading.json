@@ -8,6 +8,7 @@
     "execution_timeframe": "1h",
     "market_open_time": "09:15",
     "trading_start_time": "10:15",
+    "max_holding_hours": 5.0,
     "no_new_entries_time": "14:15",
     "auto_square_off_time": "15:15",
     "market_close_time": "15:30"
@@ -99,10 +100,14 @@
       "enabled": true,
       "direction": "LONG",
       "opening_range_minutes": 60,
+      "entry_trigger": "ORB_HIGH",
       "candle_close_confirmation": true,
       "volume_surge_multiplier": 1.4,
       "rsi_min": 54,
       "rsi_max": 75,
+      "target_1_atr_multiplier": 1.8,
+      "target_2_atr_multiplier": 3.0,
+      "stop_loss_atr_multiplier": 1.2,
       "require_vwap_support": true
     },
     {
@@ -110,24 +115,34 @@
       "enabled": true,
       "direction": "SHORT",
       "opening_range_minutes": 60,
+      "entry_trigger": "ORB_LOW",
       "candle_close_confirmation": true,
       "volume_surge_multiplier": 1.4,
       "rsi_min": 25,
       "rsi_max": 46,
+      "target_1_atr_multiplier": 1.8,
+      "target_2_atr_multiplier": 3.0,
+      "stop_loss_atr_multiplier": 1.2,
       "require_vwap_support": true
     }
   ],
   "exit_rules": {
     "stop_loss_type": "PERCENT_OR_ATR",
+    "anchor_to_entry_trigger": true,
     "atr_stop_multiplier": 1.2,
     "max_stop_loss_pct": 1.0,
-    "target_1_multiplier": 3.0,
-    "target_1_sell_pct": 1.0,
+    "target_1_multiplier": 1.8,
+    "target_1_sell_pct": 0.50,
+    "target_2_multiplier": 3.0,
+    "target_2_sell_pct": 0.50,
+    "trail_sl_to_breakeven_on_t1": true,
+    "max_holding_hours": 5.0,
     "enforce_eod_square_off": true,
     "eod_square_off_time": "15:15",
     "profit_booking_trailing": true,
     "time_exit": {
       "mandatory_square_off": "15:15",
+      "max_holding_hours": 5.0,
       "order_type": "MARKET"
     }
   },

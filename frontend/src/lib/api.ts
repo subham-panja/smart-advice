@@ -886,7 +886,19 @@ export interface IntradayPosition {
   reason?: string;
   note?: string;
   status: 'OPEN' | 'CLOSED';
-  t1_hit: boolean;
+  t1_hit?: boolean;
+  sl_trailed_to_breakeven?: boolean;
+  entry_trigger_price?: number;
+  holding_advice?: {
+    max_holding_hours: number;
+    auto_square_off_time: string;
+    recommended_action: string;
+    entry_range?: number[];
+  };
+  holding_time_elapsed?: string;
+  time_remaining_until_1515?: string;
+  minutes_remaining_until_1515?: number;
+  holding_time_minutes?: number;
   total_investment: number;
   unrealized_pnl: number;
   realized_pnl: number;
@@ -907,6 +919,19 @@ export interface IntradaySignal {
   confluence_score: number;
   current_price: number;
   current_vwap: number;
+  entry_trigger_price?: number;
+  holding_advice?: {
+    max_holding_hours: number;
+    auto_square_off_time: string;
+    recommended_action: string;
+    entry_range?: number[];
+  };
+  holding_time_elapsed?: string;
+  time_remaining_until_1515?: string;
+  minutes_remaining_until_1515?: number;
+  holding_time_minutes?: number;
+  t1_hit?: boolean;
+  sl_trailed_to_breakeven?: boolean;
   cpr: {
     pivot: number;
     tc: number;

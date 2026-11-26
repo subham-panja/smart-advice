@@ -1,6 +1,6 @@
 import importlib
 import logging
-from typing import Any, Dict
+from typing import Any, Dict, Optional
 
 import pandas as pd
 
@@ -10,10 +10,19 @@ logger = logging.getLogger(__name__)
 class StrategyEvaluator:
     """Dynamically loads and runs trading strategies based on a specific strategy configuration."""
 
-    def __init__(self, strategy_config: Dict[str, Any]):
-        self.strategy_config = strategy_config
+    def __init__(self, strategy_config: Optional[Dict[str, Any]] = None):
+        self.strategy_config = strategy_config or {"name": "Default", "strategy_config": {}}
         self.instances = {}
-        self._load(strategy_config["strategy_config"])
+        if self.strategy_config and "strategy_config" in self.strategy_config:
+            self._load(self.strategy_config["strategy_config"])
+
+    def get_strategy_summary(self) -> Dict[str, Any]:
+        """Returns summary of currently loaded strategy instances."""
+        return {
+            "name": self.strategy_config.get("name", "Default"),
+            "loaded_strategies": list(self.instances.keys()),
+            "count": len(self.instances),
+        }
 
     def _load(self, cfg: Dict[str, Any]):
         strategy_map = {

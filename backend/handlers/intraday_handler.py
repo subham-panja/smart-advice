@@ -14,6 +14,7 @@ import pandas as pd
 
 from scripts.intraday_engine import CONFIG_PATH, IntradayEngine, load_intraday_config
 from scripts.intraday_scanner import IntradayScanner
+from utils.market_data_service import get_intraday_bars, get_live_quotes
 from utils.trading_clock import trading_now
 
 logger = logging.getLogger(__name__)
@@ -82,13 +83,75 @@ def get_positions(status_filter: Optional[str] = None) -> dict:
     engine = IntradayEngine()
     col = engine._get_collection()
 
+    now_ist = trading_now()
+    time_str = now_ist.strftime("%H:%M")
+
+    # Fetch live LTP for open positions and update mark-to-market & exit checks
+    try:
+        open_docs = list(col.find({"status": "OPEN"}))
+        if open_docs:
+            open_symbols = list({p["symbol"] for p in open_docs if p.get("symbol")})
+            quotes = get_live_quotes(open_symbols)
+            for p in open_docs:
+                sym = p.get("symbol")
+                if not sym:
+                    continue
+                quote = quotes.get(sym, {})
+                ltp = quote.get("ltp")
+                if not ltp or ltp <= 0:
+                    ltp = p.get("current_price", p.get("entry_price", 0.0))
+                if ltp > 0:
+                    try:
+                        engine.process_price_tick(symbol=sym, current_price=float(ltp), current_time_str=time_str)
+                    except Exception as tick_err:
+                        logger.warning(f"Failed to process price tick for {sym}: {tick_err}")
+    except Exception as e:
+        logger.warning(f"Error updating open positions with live quotes: {e}")
+
     query = {}
     if status_filter:
         query["status"] = status_filter.upper()
 
     positions = list(col.find(query).sort("created_at", -1))
+
+    # Calculate time remaining until 15:15 IST auto square-off
+    curr_mins = now_ist.hour * 60 + now_ist.minute
+    sq_mins = 15 * 60 + 15
+    rem_mins = sq_mins - curr_mins
+    if rem_mins <= 0:
+        time_rem_str = "0m (Market Squared Off)"
+    else:
+        rem_h = rem_mins // 60
+        rem_m = rem_mins % 60
+        time_rem_str = f"{rem_h}h {rem_m}m" if rem_h > 0 else f"{rem_m}m"
+
     for p in positions:
         p["_id"] = str(p["_id"])
+
+        # Calculate holding time elapsed
+        created_dt = p.get("created_at")
+        if isinstance(created_dt, str):
+            try:
+                created_dt = datetime.fromisoformat(created_dt.replace("Z", "+00:00"))
+            except Exception:
+                created_dt = None
+
+        if created_dt and isinstance(created_dt, datetime):
+            if created_dt.tzinfo is None:
+                created_dt = created_dt.replace(tzinfo=timezone.utc)
+            now_utc = datetime.now(timezone.utc)
+            elapsed_sec = max(0, int((now_utc - created_dt).total_seconds()))
+            el_h = elapsed_sec // 3600
+            el_m = (elapsed_sec % 3600) // 60
+            p["holding_time_elapsed"] = f"{el_h}h {el_m}m" if el_h > 0 else f"{el_m}m"
+            p["holding_time_minutes"] = round(elapsed_sec / 60.0, 1)
+        else:
+            p["holding_time_elapsed"] = "0m"
+            p["holding_time_minutes"] = 0.0
+
+        p["time_remaining_until_1515"] = time_rem_str
+        p["minutes_remaining_until_1515"] = max(0, rem_mins)
+
         if "created_at" in p and hasattr(p["created_at"], "isoformat"):
             p["created_at"] = p["created_at"].isoformat()
         if "updated_at" in p and hasattr(p["updated_at"], "isoformat"):
@@ -235,42 +298,52 @@ def get_signals(allow_simulate: bool = False) -> dict:
 
     symbols_data = {}
     for sym in universe:
-        parquet_file = os.path.join(historical_dir, f"{sym}.parquet")
-        if os.path.exists(parquet_file):
-            try:
-                df_daily = pd.read_parquet(parquet_file)
-                if len(df_daily) >= 2:
-                    prev_bar = df_daily.iloc[-2]
-                    curr_bar = df_daily.iloc[-1]
-                    prev_ohlc = {
-                        "High": float(prev_bar["High"]),
-                        "Low": float(prev_bar["Low"]),
-                        "Close": float(prev_bar["Close"]),
-                    }
+        try:
+            # Fetch real intraday bars (5m, 5d) with in-memory TTL caching
+            df_5m = get_intraday_bars(sym, interval="5m", period="5d")
+            if df_5m is None or df_5m.empty:
+                continue
 
-                    # Construct high-resolution 5-minute intraday profile
-                    cp = float(curr_bar["Close"])
-                    op = float(curr_bar["Open"])
-                    hi = float(curr_bar["High"])
-                    lo = float(curr_bar["Low"])
-                    vol = float(curr_bar["Volume"])
+            prev_ohlc = None
+            parquet_file = os.path.join(historical_dir, f"{sym}.parquet")
+            if os.path.exists(parquet_file):
+                try:
+                    df_daily = pd.read_parquet(parquet_file)
+                    if len(df_daily) >= 2:
+                        prev_bar = df_daily.iloc[-2]
+                        prev_ohlc = {
+                            "High": float(prev_bar["High"]),
+                            "Low": float(prev_bar["Low"]),
+                            "Close": float(prev_bar["Close"]),
+                        }
+                except Exception:
+                    pass
 
-                    # 6 bars of 5m
-                    sim_dates = pd.date_range("2026-11-06 09:15", periods=6, freq="5min")
-                    df_5m = pd.DataFrame(
-                        {
-                            "Open": [op, (op + cp) / 2, (op * 0.4 + cp * 0.6), cp * 0.99, cp * 0.995, cp],
-                            "High": [max(op, hi * 0.98), max(op, hi * 0.99), hi, hi * 1.002, hi * 1.005, hi],
-                            "Low": [min(op, lo * 1.02), min(op, lo * 1.01), lo, lo * 1.005, cp * 0.99, lo],
-                            "Close": [(op + cp) / 2, (op * 0.3 + cp * 0.7), cp * 0.995, cp * 1.001, cp * 1.002, cp],
-                            "Volume": [vol * 0.15, vol * 0.12, vol * 0.14, vol * 0.18, vol * 0.20, vol * 0.25],
-                        },
-                        index=sim_dates,
-                    )
+            # If daily parquet didn't yield prev_ohlc, extract from multi-day 5m bars
+            if not prev_ohlc and isinstance(df_5m.index, pd.DatetimeIndex):
+                dates = df_5m.index.normalize().unique()
+                if len(dates) >= 2:
+                    prev_date = dates[-2]
+                    prev_day_bars = df_5m.loc[df_5m.index.normalize() == prev_date]
+                    if not prev_day_bars.empty:
+                        prev_ohlc = {
+                            "High": float(prev_day_bars["High"].max()),
+                            "Low": float(prev_day_bars["Low"].min()),
+                            "Close": float(prev_day_bars["Close"].iloc[-1]),
+                        }
 
-                    symbols_data[sym] = {"df_5m": df_5m, "prev_day": prev_ohlc}
-            except Exception:
-                pass
+            if not prev_ohlc:
+                prev_ohlc = {
+                    "High": float(df_5m["High"].max()),
+                    "Low": float(df_5m["Low"].min()),
+                    "Close": float(df_5m["Close"].iloc[0]),
+                }
 
-    candidates = scanner.scan_universe(symbols_5m_data=symbols_data, current_time_str="10:00")
+            symbols_data[sym] = {"df_5m": df_5m, "prev_day": prev_ohlc}
+        except Exception as e:
+            logger.warning(f"Failed to fetch intraday data for {sym}: {e}")
+
+    # Pass current IST time (or during simulated off-hours run, active trading time e.g. "10:30")
+    scan_time = time_str if is_market_open else "10:30"
+    candidates = scanner.scan_universe(symbols_5m_data=symbols_data, current_time_str=scan_time)
     return {"status": "success", "count": len(candidates), "signals": candidates}

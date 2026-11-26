@@ -391,7 +391,7 @@ export default function RecommendationsPage() {
 
           {/* Mobile Touch-Friendly Card List (<md) */}
           <div className="block md:hidden space-y-4">
-            {filteredRecommendations.map((rec) => {
+            {filteredRecommendations.map((rec, idx) => {
               const cleanSym = cleanSymbol(rec.symbol);
               const avatarInitials = cleanSym.slice(0, 2).toUpperCase();
               const sl = rec.stop_loss || (rec.buy_price ? rec.buy_price * 0.94 : undefined);
@@ -406,7 +406,7 @@ export default function RecommendationsPage() {
 
               return (
                 <div
-                  key={rec.symbol}
+                  key={`${rec.symbol}-${rec.recommendation_date || ''}-${rec.strategy_name || ''}-${idx}`}
                   className="bg-white dark:bg-gray-800 rounded-2xl border border-gray-200 dark:border-gray-700 p-4 shadow-sm space-y-3.5 hover:border-blue-400 dark:hover:border-blue-500 transition-colors"
                 >
                   {/* Top Header: Avatar, Symbol, Company & Strength Badge */}

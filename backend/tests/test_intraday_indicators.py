@@ -111,9 +111,14 @@ def test_evaluate_intraday_confluence_buy_and_hold():
     assert result["symbol"] == "RELIANCE"
     assert result["all_gates_passed"] is True
     assert result["signal"] == "BUY"
-    assert result["stop_loss"] < result["current_price"]
-    assert result["target_1"] > result["current_price"]
+    assert result["entry_trigger_price"] == 106.0
+    assert result["stop_loss"] < result["entry_trigger_price"]
+    assert result["target_1"] > result["entry_trigger_price"]
+    assert result["target_2"] > result["target_1"]
     assert result["rr_ratio"] > 1.0
+    assert "holding_advice" in result
+    assert result["holding_advice"]["max_holding_hours"] == 5.0
+    assert result["holding_advice"]["auto_square_off_time"] == "15:15"
 
     # Test outside market hours: should HOLD
     outside_result = evaluate_intraday_confluence(

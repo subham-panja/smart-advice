@@ -287,7 +287,7 @@ export default function Home() {
         {recommendations.length > 0 && (
           <div className="relative">
             <div className="flex items-center gap-2.5 overflow-x-auto pb-2 pt-1 scrollbar-thin scrollbar-thumb-gray-200 dark:scrollbar-thumb-gray-700">
-              {recommendations.map((rec) => {
+              {recommendations.map((rec, idx) => {
                 const isSelected = selectedRecommendation?.symbol === rec.symbol;
                 const buy = rec.buy_price || 0;
                 const target = rec.sell_price || (buy > 0 ? buy * 1.15 : 0);
@@ -296,7 +296,7 @@ export default function Home() {
 
                 return (
                   <button
-                    key={rec.symbol}
+                    key={`${rec.symbol}-${rec.recommendation_date || ''}-${rec.strategy_name || ''}-${idx}`}
                     type="button"
                     onClick={() => setSelectedRecommendation(rec)}
                     className={`shrink-0 text-left px-3.5 py-2.5 rounded-2xl border transition-all duration-200 cursor-pointer ${
@@ -461,8 +461,8 @@ export default function Home() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-gray-100 dark:divide-gray-750">
-                {positions.map((pos) => (
-                  <tr key={pos.symbol} className="hover:bg-gray-50/60 dark:hover:bg-gray-750/30 transition-colors">
+                {positions.map((pos, idx) => (
+                  <tr key={`${pos.symbol}-${idx}`} className="hover:bg-gray-50/60 dark:hover:bg-gray-750/30 transition-colors">
                     <td className="px-4 py-3">
                       <div className="flex items-center gap-2">
                         <span className="font-bold text-gray-900 dark:text-gray-100">{cleanSymbol(pos.symbol)}</span>
@@ -511,10 +511,10 @@ export default function Home() {
 
           {/* Mobile Card Stack */}
           <div className="block md:hidden divide-y divide-gray-100 dark:divide-gray-750">
-            {positions.map((pos) => {
+            {positions.map((pos, idx) => {
               const isProfitable = pos.pnl_pct >= 0;
               return (
-                <div key={pos.symbol} className="p-4 space-y-3 hover:bg-gray-50/50 dark:hover:bg-gray-750/30 transition">
+                <div key={`${pos.symbol}-${idx}`} className="p-4 space-y-3 hover:bg-gray-50/50 dark:hover:bg-gray-750/30 transition">
                   <div className="flex items-start justify-between">
                     <div>
                       <div className="flex items-center gap-2">
@@ -629,11 +629,11 @@ export default function Home() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-gray-100 dark:divide-gray-750">
-                {recommendations.map((rec) => {
+                {recommendations.map((rec, idx) => {
                   const isSelected = selectedRecommendation?.symbol === rec.symbol;
                   return (
                     <tr
-                      key={rec.symbol}
+                      key={`${rec.symbol}-${rec.recommendation_date || ''}-${rec.strategy_name || ''}-${idx}`}
                       className={`transition-colors ${
                         isSelected ? 'bg-blue-50/40 dark:bg-blue-950/20' : 'hover:bg-gray-50/60 dark:hover:bg-gray-750/30'
                       }`}
@@ -717,12 +717,12 @@ export default function Home() {
 
           {/* Mobile Card Stack */}
           <div className="block md:hidden divide-y divide-gray-100 dark:divide-gray-750">
-            {recommendations.map((rec) => {
+            {recommendations.map((rec, idx) => {
               const isSelected = selectedRecommendation?.symbol === rec.symbol;
               const confidencePct = Math.round((rec.combined_score || 0) * 100);
               return (
                 <div
-                  key={rec.symbol}
+                  key={`${rec.symbol}-${rec.recommendation_date || ''}-${rec.strategy_name || ''}-${idx}`}
                   className={`p-4 space-y-3 transition ${
                     isSelected ? 'bg-blue-50/50 dark:bg-blue-950/30' : 'hover:bg-gray-50/50 dark:hover:bg-gray-750/30'
                   }`}

@@ -224,3 +224,6 @@ backtest_results/
 historical_data/
 news_cache/
 
+# generated repo digest dumps
+digest.txt
+

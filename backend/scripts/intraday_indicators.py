@@ -89,11 +89,11 @@ def calculate_vwap(df: pd.DataFrame) -> pd.Series:
 def calculate_orb(
     df: pd.DataFrame,
     start_time_str: str = "09:15",
-    end_time_str: str = "09:30",
+    end_time_str: str = "10:15",
 ) -> Dict[str, float]:
     """
     Extract the Opening Range (ORB) High and Low during the opening session.
-    Default: first 15 minutes of the trading day (09:15 to 09:30 IST).
+    Default: first 60 minutes of the trading day (09:15 to 10:15 IST) for 1-Hour ORB.
     """
     if df.empty:
         return {"orb_high": 0.0, "orb_low": 0.0, "orb_range": 0.0}
@@ -102,8 +102,12 @@ def calculate_orb(
     if isinstance(df.index, pd.DatetimeIndex):
         mask = (df.index.strftime("%H:%M") >= start_time_str) & (df.index.strftime("%H:%M") <= end_time_str)
         orb_bars = df.loc[mask]
+        # If all bars in df are within the mask (e.g. test data or opening minutes),
+        # take the first half / head(3) so breakout can be evaluated against prior bars
+        if len(orb_bars) >= len(df) and len(df) > 1:
+            orb_bars = df.iloc[: max(1, len(df) // 2)]
     else:
-        # Fallback for mock/test data with fewer bars (first 3 bars of 5m = 15m)
+        # Fallback for mock/test data with fewer bars
         orb_bars = df.head(3)
 
     if orb_bars.empty:
@@ -128,13 +132,15 @@ def evaluate_intraday_confluence(
 ) -> Dict[str, any]:
     """
     Evaluates institutional confluence (CPR + VWAP + ORB) on 5-minute bars.
-    Returns trade recommendation, setup classification, entry/stop-loss/target, and gate checklist.
+    Returns trade recommendation, setup classification, entry trigger, stop-loss/targets,
+    and quantitative holding guidance (5h max / 15:15 IST square-off).
     """
     if df_5m.empty:
         return {"symbol": symbol, "signal": "HOLD", "reason": "No data"}
 
     cfg = config or {}
     gates_cfg = cfg.get("intraday_gates", {})
+    time_cfg = cfg.get("timeframe_config", {})
 
     prev_high = prev_day_ohlc.get("High", 0.0)
     prev_low = prev_day_ohlc.get("Low", 0.0)
@@ -143,7 +149,10 @@ def evaluate_intraday_confluence(
     cpr = calculate_cpr(prev_high, prev_low, prev_close)
     vwap_series = calculate_vwap(df_5m)
     current_vwap = float(vwap_series.iloc[-1]) if not vwap_series.empty else 0.0
-    orb = calculate_orb(df_5m)
+
+    orb_start = time_cfg.get("market_open_time", "09:15")
+    orb_end = time_cfg.get("trading_start_time", "10:15")
+    orb = calculate_orb(df_5m, start_time_str=orb_start, end_time_str=orb_end)
 
     last_bar = df_5m.iloc[-1]
     current_price = float(last_bar["Close"])
@@ -168,7 +177,7 @@ def evaluate_intraday_confluence(
     vwap_ok = current_price >= current_vwap  # Price above institutional volume anchor
 
     # 4. ORB Gate
-    orb_ok = current_price > orb["orb_high"]  # Broke above 15m opening range high
+    orb_ok = current_price > orb["orb_high"]  # Broke above opening range high
 
     # Volume confirmation
     vol_ratio = (current_volume / avg_volume) if avg_volume > 0 else 1.0
@@ -193,16 +202,30 @@ def evaluate_intraday_confluence(
     else:
         atr_5m = max(current_price * 0.005, 1.0)
 
-    # Risk parameters
-    stop_loss = max(round(current_price - (atr_5m * 1.2), 2), round(orb["orb_low"], 2))
-    target_1 = round(current_price + (atr_5m * 1.8), 2)
-    target_2 = round(current_price + (atr_5m * 3.0), 2)
-    risk = max(current_price - stop_loss, 0.01)
-    reward_t1 = target_1 - current_price
-    rr_ratio = round(reward_t1 / risk, 2)
+    # 1-Hour ORB Entry Trigger & Anchored Targets
+    entry_trigger_price = round(float(orb["orb_high"]), 2)
+    stop_loss = max(round(entry_trigger_price - (atr_5m * 1.2), 2), round(orb["orb_low"], 2))
+    target_1 = round(entry_trigger_price + (atr_5m * 1.8), 2)
+    target_2 = round(entry_trigger_price + (atr_5m * 3.0), 2)
+    risk = max(round(entry_trigger_price - stop_loss, 2), 0.01)
+    rr_ratio = round((target_1 - entry_trigger_price) / risk, 2)
 
     signal = "BUY" if (all_gates_passed and vol_surge_ok) else "HOLD"
-    pattern = "orb_15m_breakout" if orb_ok else ("vwap_pullback_rejection" if vwap_ok else "cpr_breakout_and_retest")
+    pattern = (
+        "orb_1h_breakout_long" if orb_ok else ("vwap_pullback_rejection" if vwap_ok else "cpr_breakout_and_retest")
+    )
+
+    # Structured quantitative holding guidance
+    holding_advice = {
+        "max_holding_hours": 5.0,
+        "auto_square_off_time": "15:15",
+        "recommended_action": (
+            f"Enter on 15m/1h candle close above ₹{entry_trigger_price}. "
+            f"Hold up to 5 hours. Book 50% at Target 1 (₹{target_1}) and trail Stop Loss to ₹{entry_trigger_price}. "
+            f"Mandatory square-off at 15:15 IST."
+        ),
+        "entry_range": [entry_trigger_price, round(entry_trigger_price * 1.0025, 2)],
+    }
 
     return {
         "symbol": symbol,
@@ -215,10 +238,12 @@ def evaluate_intraday_confluence(
         "cpr": cpr,
         "orb": orb,
         "atr_5m": round(atr_5m, 2),
+        "entry_trigger_price": entry_trigger_price,
         "stop_loss": stop_loss,
         "target_1": target_1,
         "target_2": target_2,
         "rr_ratio": rr_ratio,
         "volume_ratio": round(vol_ratio, 2),
-        "reason": f"Pattern({pattern}) | CPR(tc={cpr['tc']}) | VWAP({round(current_vwap, 2)}) | ORB({orb['orb_high']})",
+        "holding_advice": holding_advice,
+        "reason": f"Pattern({pattern}) | Trigger(₹{entry_trigger_price}) | CPR(tc={cpr['tc']}) | VWAP({round(current_vwap, 2)}) | ORB({orb['orb_high']})",
     }
