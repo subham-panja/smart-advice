@@ -17,6 +17,8 @@ export type ChartViewMode = 'candlestick' | 'line';
 export interface StockDetailChartProps {
   symbol: string;
   entryPrice?: number;
+  entryDate?: string;
+  entrySide?: 'BUY' | 'SELL';
   stopLoss?: number;
   target?: number;
   patternName?: string;
@@ -127,6 +129,8 @@ function generateFallbackCandles(
 export default function StockDetailChart({
   symbol,
   entryPrice,
+  entryDate,
+  entrySide = 'BUY',
   stopLoss,
   target,
   patternName = 'Institutional Setup',
@@ -306,6 +310,50 @@ export default function StockDetailChart({
     return Math.max(2.5, Math.min(16, step * 0.72));
   }, [candles.length, plotWidth]);
 
+  const entryMarker = useMemo(() => {
+    if (entryPrice == null || candles.length === 0) return null;
+
+    let idx = -1;
+    if (entryDate) {
+      const targetDay = entryDate.slice(0, 10);
+      idx = candles.findIndex((c) => c.date.startsWith(targetDay));
+      if (idx === -1) {
+        const targetMs = new Date(targetDay).getTime();
+        if (!Number.isNaN(targetMs)) {
+          let bestDiff = Infinity;
+          candles.forEach((c, i) => {
+            const cMs = new Date(c.date.slice(0, 10)).getTime();
+            const diff = Math.abs(cMs - targetMs);
+            if (!Number.isNaN(cMs) && diff < bestDiff) {
+              bestDiff = diff;
+              idx = i;
+            }
+          });
+        }
+      }
+    }
+
+    if (idx === -1) {
+      for (let i = candles.length - 1; i >= 0; i--) {
+        if (candles[i].low <= entryPrice && entryPrice <= candles[i].high) {
+          idx = i;
+          break;
+        }
+      }
+    }
+
+    if (idx === -1) {
+      idx = candles.length - 1;
+    }
+
+    return {
+      x: getXForIndex(idx),
+      y: getYForPrice(entryPrice),
+      color: entrySide === 'SELL' ? '#ef4444' : '#10b981',
+      price: entryPrice,
+    };
+  }, [entryPrice, entryDate, entrySide, candles, getXForIndex, getYForPrice]);
+
   // Mouse / touch interaction
   const handleMouseMove = (e: React.MouseEvent<SVGSVGElement>) => {
     const rect = e.currentTarget.getBoundingClientRect();
@@ -471,22 +519,9 @@ export default function StockDetailChart({
             </span>
           </div>
 
-          {/* Center: Timeframe Pills */}
-          <div className="inline-flex items-center p-0.5 rounded-lg bg-gray-200/70 dark:bg-gray-800 border border-gray-200 dark:border-gray-700/60">
-            {(['7D', '14D', '30D', '90D', '1Y'] as ChartTimeframe[]).map((tf) => (
-              <button
-                key={tf}
-                type="button"
-                onClick={() => setTimeframe(tf)}
-                className={`px-2.5 py-1 text-[11px] font-semibold rounded-md transition-all cursor-pointer ${
-                  timeframe === tf
-                    ? 'bg-white dark:bg-gray-900 text-blue-600 dark:text-blue-400 shadow-xs'
-                    : 'text-gray-600 dark:text-gray-400 hover:text-gray-900 dark:hover:text-gray-200'
-                }`}
-              >
-                {tf}
-              </button>
-            ))}
+          {/* Center: Locked 30D Timeframe */}
+          <div className="inline-flex items-center px-2.5 py-1 rounded-lg bg-gray-200/70 dark:bg-gray-800 border border-gray-200 dark:border-gray-700/60 text-[11px] font-semibold text-blue-600 dark:text-blue-400">
+            30D
           </div>
 
           {/* Right: View Mode & Overlay Toggles */}
@@ -762,7 +797,7 @@ export default function StockDetailChart({
                     x2={chartWidth - margins.right}
                     y2={getYForPrice(tg)}
                     stroke="#10b981"
-                    strokeWidth="1.6"
+                    strokeWidth="0.75"
                     strokeDasharray="5 4"
                     opacity="0.85"
                   />
@@ -796,7 +831,7 @@ export default function StockDetailChart({
                     x2={chartWidth - margins.right}
                     y2={getYForPrice(basePrice)}
                     stroke="#3b82f6"
-                    strokeWidth="1.4"
+                    strokeWidth="0.75"
                     strokeDasharray="3 3"
                     opacity="0.9"
                   />
@@ -830,7 +865,7 @@ export default function StockDetailChart({
                     x2={chartWidth - margins.right}
                     y2={getYForPrice(sl)}
                     stroke="#ef4444"
-                    strokeWidth="1.6"
+                    strokeWidth="0.75"
                     strokeDasharray="5 4"
                     opacity="0.85"
                   />
@@ -857,6 +892,31 @@ export default function StockDetailChart({
             </>
           )}
 
+          {/* Entry Marker Circle */}
+          {entryMarker && (
+            <g className="pointer-events-none">
+              <circle
+                cx={entryMarker.x}
+                cy={entryMarker.y}
+                r={10}
+                fill="none"
+                stroke={entryMarker.color}
+                strokeWidth={3}
+              />
+              <text
+                x={entryMarker.x}
+                y={entryMarker.y - 11}
+                textAnchor="middle"
+                fontSize="9"
+                fontWeight="bold"
+                fill={entryMarker.color}
+                fontFamily="monospace"
+              >
+                ENTRY ₹{entryMarker.price.toFixed(0)}
+              </text>
+            </g>
+          )}
+
           {/* Mode 1: Smooth Area Line */}
           {mode === 'line' && (
             <g>
@@ -868,7 +928,7 @@ export default function StockDetailChart({
                   d={linePathData.path}
                   fill="none"
                   stroke="#3b82f6"
-                  strokeWidth="2.4"
+                  strokeWidth="1"
                   strokeLinecap="round"
                   strokeLinejoin="round"
                 />
@@ -926,7 +986,7 @@ export default function StockDetailChart({
               d={emaPath}
               fill="none"
               stroke="#f59e0b"
-              strokeWidth="2.0"
+              strokeWidth="0.75"
               strokeLinecap="round"
               strokeLinejoin="round"
               opacity="0.95"
@@ -939,7 +999,7 @@ export default function StockDetailChart({
               d={smaPath}
               fill="none"
               stroke="#8b5cf6"
-              strokeWidth="2.0"
+              strokeWidth="0.75"
               strokeLinecap="round"
               strokeLinejoin="round"
               opacity="0.9"

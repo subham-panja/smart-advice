@@ -4,6 +4,7 @@ import React, { useState } from 'react';
 import { StockRecommendation, updateRecommendation } from '@/lib/api';
 import { cleanSymbol } from '@/lib/utils';
 import StockDetailChart from './StockDetailChart';
+import SetupReferenceChart from './SetupReferenceChart';
 import {
   SparklesIcon,
   ShieldCheckIcon,
@@ -98,6 +99,51 @@ function getSetupDetails(symbol: string, reason?: string, strategy?: string, pat
         { name: 'Volume Gate', passed: true, detail: 'Institutional volume surge > 1.35x 30-day average on breakout session' },
         { name: 'Volatility Gate', passed: true, detail: 'Tight consolidation range resolved with momentum expansion' },
         { name: 'Risk-to-Reward Gate', passed: true, detail: 'Target staged at 3x and 5x ATR with initial risk capped at 4.0%' },
+      ],
+    };
+  }
+
+  if (pat.includes('bollinger') || pat.includes('nr7') || pat.includes('squeeze') || r.includes('bollinger') || r.includes('nr7') || r.includes('squeeze')) {
+    return {
+      patternName: 'Bollinger / NR7 Squeeze',
+      tagColor: 'bg-amber-100 text-amber-700 dark:bg-amber-950/60 dark:text-amber-300 border-amber-200 dark:border-amber-800',
+      heroThesis: `${symbol} compressed into a tight volatility squeeze (NR7 / Bollinger contraction) before expanding upward on volume.`,
+      institutionalRationale: 'Volatility compression signals equilibrium between buyers and sellers prior to directional institutional expansion.',
+      gates: [
+        { name: 'Trend Gate', passed: true, detail: 'Price holding above rising key moving averages during compression' },
+        { name: 'Volume Gate', passed: true, detail: 'Volume contracted during squeeze and expanded on range breakout' },
+        { name: 'Volatility Gate', passed: true, detail: 'Narrowest range / Bollinger bandwidth at multi-week lows' },
+        { name: 'Risk-to-Reward Gate', passed: true, detail: 'Tight stop below squeeze range with 1:3.0+ expansion target' },
+      ],
+    };
+  }
+
+  if (pat.includes('macd') || r.includes('macd')) {
+    return {
+      patternName: 'MACD Momentum Crossover',
+      tagColor: 'bg-cyan-100 text-cyan-700 dark:bg-cyan-950/60 dark:text-cyan-300 border-cyan-200 dark:border-cyan-800',
+      heroThesis: `${symbol} formed a constructive base followed by a bullish MACD crossover above the zero line, confirming trend acceleration.`,
+      institutionalRationale: 'Momentum inflection backed by positive institutional flow and expanding histogram bars.',
+      gates: [
+        { name: 'Trend Gate', passed: true, detail: 'MACD crossed above signal line in positive territory' },
+        { name: 'Volume Gate', passed: true, detail: 'Expanding volume on crossover confirmation session' },
+        { name: 'Volatility Gate', passed: true, detail: 'Controlled base volatility prior to momentum turn' },
+        { name: 'Risk-to-Reward Gate', passed: true, detail: 'Defined swing-low stop with asymmetric momentum upside' },
+      ],
+    };
+  }
+
+  if (pat.includes('cup') || pat.includes('rounding') || pat.includes('double') || r.includes('cup') || r.includes('rounding') || r.includes('double')) {
+    return {
+      patternName: 'Cup & Handle Breakout',
+      tagColor: 'bg-teal-100 text-teal-700 dark:bg-teal-950/60 dark:text-teal-300 border-teal-200 dark:border-teal-800',
+      heroThesis: `${symbol} carved a rounded accumulation base and tight handle below neckline resistance before breaking out.`,
+      institutionalRationale: 'Gradual U-shaped accumulation absorbed overhead supply before a clean neckline breakout.',
+      gates: [
+        { name: 'Trend Gate', passed: true, detail: 'Rounded base completed with tight handle above 50 SMA' },
+        { name: 'Volume Gate', passed: true, detail: 'Dry volume in handle followed by strong neckline breakout volume' },
+        { name: 'Volatility Gate', passed: true, detail: 'Tight handle range compressing prior to trigger' },
+        { name: 'Risk-to-Reward Gate', passed: true, detail: 'Stop anchored below handle low with measured-move target' },
       ],
     };
   }
@@ -342,9 +388,15 @@ Thesis: ${reasonText || setupContext.heroThesis}`;
             Candlestick / Line Mode • EMA 21 & SMA 50 • Volume
           </span>
         </div>
+        <SetupReferenceChart
+          patternName={setupContext.patternName}
+          patternDetected={patternNameVal}
+          reason={reasonText}
+        />
         <StockDetailChart
           symbol={sym}
           entryPrice={buy}
+          entryDate={recommendation?.recommendation_date}
           stopLoss={sl}
           target={tgt}
           patternName={setupContext.patternName}

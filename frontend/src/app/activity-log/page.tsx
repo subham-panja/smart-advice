@@ -581,7 +581,7 @@ function ActivityLogContent() {
                                   <DetailRow label="Sell Price" value={`₹${event.data.exit_price?.toFixed(2)}`} />
                                 )}
                                 {event.data.quantity != null && (
-                                  <DetailRow label="Sold Qty" value={String(event.data.quantity)} />
+                                  <DetailRow label="Remaining Qty" value={String(event.data.quantity)} />
                                 )}
                                 {event.data.pnl_pct != null && (
                                   <DetailRow
