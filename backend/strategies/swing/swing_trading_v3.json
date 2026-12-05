@@ -194,7 +194,13 @@
       }
     },
     "stop_loss_type": "ATR",
-    "position_sizing": "risk_based"
+    "position_sizing": "risk_based",
+    "dynamic_max_positions": {
+      "enabled": true,
+      "min_capital_per_trade": 250000,
+      "min_positions": 3,
+      "hard_cap": 20
+    }
   },
   "pyramiding": {
     "enabled": true,

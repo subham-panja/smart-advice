@@ -755,7 +755,7 @@ class PortfolioBacktestSession:
                 atr,
                 pyramid_cfg,
                 self.pyramid_counts_as_new,
-                self.max_positions,
+                self._get_effective_max_positions(),
                 len(self.positions),
                 self.cash,
                 self.brokerage,
@@ -950,13 +950,28 @@ class PortfolioBacktestSession:
         v = self._atr_cache.get(symbol, {}).get(date)
         return float(v) if v is not None and not np.isnan(v) else None
 
-    def _can_open_new_position(self, symbol: str) -> bool:
-        if symbol in self.positions:
-            return False
-        regime_risk_cfg = self.strategy_config.get("risk_management", {}).get("regime_adaptive_risk", {})
-        max_pos = regime_risk_cfg.get(self._get_regime_key(), {}).get("max_positions", self.max_positions)
+    def _get_effective_max_positions(self) -> int:
+        risk_cfg = self.strategy_config.get("risk_management", {})
+        dyn_cfg = risk_cfg.get("dynamic_max_positions", {})
+        dyn_enabled = bool(dyn_cfg.get("enabled", False))
 
-        dd_cfg = self.strategy_config.get("risk_management", {}).get("drawdown_scaling", {})
+        if dyn_enabled:
+            equity = self._cached_pv if self._cached_pv is not None else self.cash
+            min_cap = float(dyn_cfg.get("min_capital_per_trade", 250000))
+            min_pos = int(dyn_cfg.get("min_positions", 3))
+            hard_cap = int(dyn_cfg.get("hard_cap", 20))
+            base_max = max(min_pos, min(hard_cap, int(equity // min_cap)))
+        else:
+            base_max = self.max_positions
+
+        regime_risk_cfg = risk_cfg.get("regime_adaptive_risk", {})
+        regime_max = regime_risk_cfg.get(self._get_regime_key(), {}).get("max_positions")
+        if regime_max is not None:
+            max_pos = min(base_max, int(regime_max)) if dyn_enabled else int(regime_max)
+        else:
+            max_pos = base_max
+
+        dd_cfg = risk_cfg.get("drawdown_scaling", {})
         if dd_cfg.get("enabled", False):
             curr_val = self._cached_pv if self._cached_pv is not None else self.cash
             if self.peak_value > 0 and curr_val < self.peak_value:
@@ -966,7 +981,12 @@ class PortfolioBacktestSession:
                 elif curr_dd >= 12.0:
                     max_pos = min(max_pos, 2)
 
-        return len(self.positions) < max_pos
+        return max_pos
+
+    def _can_open_new_position(self, symbol: str) -> bool:
+        if symbol in self.positions:
+            return False
+        return len(self.positions) < self._get_effective_max_positions()
 
     def _record_snapshot(self, date: pd.Timestamp, symbols_data: Dict[str, pd.DataFrame]):
         pv = self._current_portfolio_value(symbols_data, date)

@@ -45,6 +45,17 @@ def _send_telegram(message: str):
             logger.error("Telegram send failed: %s" % e)
 
 
+def compute_dynamic_max_positions(risk_cfg: dict, equity: float) -> int:
+    """Compute max_positions dynamically from equity when enabled in risk_cfg."""
+    dyn_cfg = risk_cfg.get("dynamic_max_positions", {})
+    if dyn_cfg.get("enabled", False):
+        min_cap = float(dyn_cfg.get("min_capital_per_trade", 250000))
+        min_pos = int(dyn_cfg.get("min_positions", 3))
+        hard_cap = int(dyn_cfg.get("hard_cap", 20))
+        return max(min_pos, min(hard_cap, int(equity // min_cap)))
+    return int(risk_cfg.get("max_positions", 15))
+
+
 def _handle_exit_confirmations(trading_opts: dict):
     """Detect unconfirmed exits, prompt user, and wait for confirmation before continuing."""
     db = get_mongodb()
@@ -248,7 +259,8 @@ def run_trading_cycle():
         open_positions = get_open_positions()
 
         risk_cfg = strategy.get("risk_management", {})
-        max_pos = risk_cfg.get("max_positions", 15)
+        initial_capital = float(trading_opts.get("initial_capital", 100000.0))
+        max_pos = compute_dynamic_max_positions(risk_cfg, initial_capital)
 
         if len(open_positions) >= max_pos:
             logger.important("Portfolio Full: %d/%d. Skipping %s" % (len(open_positions), max_pos, strat_name))
